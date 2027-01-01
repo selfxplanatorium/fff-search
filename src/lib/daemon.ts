@@ -80,6 +80,7 @@ export type DaemonStatus = {
 	pid: number;
 	platform: string;
 	error: string | null;
+	ignoreError: string | null;
 	roots: RootStatus[];
 };
 

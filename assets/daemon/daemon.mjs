@@ -55,8 +55,8 @@ function loadIgnoreFile(path) {
 	try {
 		excludes = ignore().add(readFileSync(path, "utf8"));
 	} catch (e) {
-		ignoreError = `Ignore file ${path}: ${e instanceof Error ? e.message : String(e)}`;
-		log(ignoreError);
+		ignoreError = `${path}: ${e instanceof Error ? e.message : String(e)}`;
+		log("ignore file", ignoreError);
 	}
 }
 
@@ -139,7 +139,8 @@ function status() {
 		script: SCRIPT_PATH,
 		pid: process.pid,
 		platform: `${process.platform}-${process.arch}`,
-		error: loadError ?? lastError ?? ignoreError,
+		error: loadError ?? lastError,
+		ignoreError,
 		roots: roots.map(({ root, finder }) => {
 			const progress = finder.getScanProgress();
 			return {

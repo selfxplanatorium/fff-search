@@ -86,6 +86,7 @@ function configure({
 	if (loadError) throw new Error(loadError);
 	if (owners.length) ownerPids = owners;
 	loadIgnoreFile(ignoreFile);
+	shown = { key: null, items: [] };
 
 	const key = JSON.stringify({ wanted, followSymlinks, dataDir });
 	if (key === configKey) return status();
@@ -178,14 +179,18 @@ function toEntry(root, mixed, score) {
 	};
 }
 
-// Upper bound on one root's widened fetch when an ignore file hides matches.
+// Stop widening a root's fetch for hidden matches once it reaches this size.
 const MAX_FETCH = 4096;
+
+// What the current query has returned so far. fff orders tied matches
+// differently depending on the fetch size, so without this a later page could
+// repeat some results and skip others.
+let shown = { key: null, items: [] };
 
 function search({ query = "", page = 0, pageSize = 50 }) {
 	requireRoots();
 	const want = pageSize * (page + 1);
 	let items = [];
-	let totalMatched = 0;
 	let totalFiles = 0;
 	let location;
 	let truncated = false;
@@ -205,10 +210,11 @@ function search({ query = "", page = 0, pageSize = 50 }) {
 			const exhausted = r.value.totalMatched <= fetch;
 			if (kept.length < want && !exhausted && fetch < MAX_FETCH) continue;
 
-			totalMatched += r.value.totalMatched;
 			totalFiles += r.value.totalFiles;
 			location ??= r.value.location;
-			truncated ||= !exhausted;
+			// A root that hit MAX_FETCH without filling the page cannot fill the
+			// next one either.
+			truncated ||= !exhausted && kept.length >= want;
 			items.push(...kept);
 			break;
 		}
@@ -222,13 +228,19 @@ function search({ query = "", page = 0, pageSize = 50 }) {
 			.sort((a, b) => b.score - a.score)
 			.filter((item) => !seen.has(item.path) && seen.add(item.path));
 	}
+	const key = JSON.stringify([query, pageSize]);
+	if (page > 0 && shown.key === key) {
+		const previous = shown.items.slice(0, page * pageSize);
+		const paths = new Set(previous.map((item) => item.path));
+		items = [...previous, ...items.filter((item) => !paths.has(item.path))];
+	}
 	const hasMore = truncated || items.length > want;
+	shown = { key, items: items.slice(0, want) };
 	items = items.slice(page * pageSize, want);
 
 	return {
 		items,
 		hasMore,
-		totalMatched,
 		totalFiles,
 		location,
 		scanning: isScanning(),
@@ -253,6 +265,7 @@ function grep({
 	let offset = cursor?.offset ?? null;
 	let regexError;
 	let filesSearched = 0;
+	const deadline = performance.now() + timeBudgetMs;
 
 	while (rootIndex < roots.length && items.length < pageSize) {
 		const { root, finder } = roots[rootIndex];
@@ -270,8 +283,12 @@ function grep({
 		regexError ??= r.value.regexFallbackError;
 		filesSearched += r.value.totalFilesSearched;
 
+		let hidden = false;
 		for (const m of r.value.items) {
-			if (isExcluded(m.relativePath, false)) continue;
+			if (isExcluded(m.relativePath, false)) {
+				hidden = true;
+				continue;
+			}
 			items.push({
 				path: join(root, m.relativePath),
 				relativePath: m.relativePath,
@@ -288,8 +305,10 @@ function grep({
 		}
 
 		if (r.value.nextCursor) {
-			// Page full or time budget spent: resume from here next time.
 			offset = r.value.nextCursor._offset;
+			// The ignore file left gaps in this page: keep filling it.
+			if (hidden && performance.now() < deadline) continue;
+			// Page full or time budget spent: resume from here next time.
 			break;
 		}
 		rootIndex += 1;

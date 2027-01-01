@@ -27,7 +27,6 @@ export type FileEntry = {
 export type SearchResponse = {
 	items: FileEntry[];
 	hasMore: boolean;
-	totalMatched: number;
 	totalFiles: number;
 	location?:
 		| { type: "line"; line: number }
